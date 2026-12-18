@@ -1,5 +1,6 @@
 import asyncio
 import logging
+import os
 from os import getenv
 
 from aiogram import Bot, Dispatcher, F, Router
@@ -11,21 +12,23 @@ from aiogram.fsm.state import State, StatesGroup
 from aiogram.types import Message, CallbackQuery
 from aiogram.utils.keyboard import InlineKeyboardBuilder
 from aiogram.exceptions import TelegramBadRequest
+from aiogram.webhook.aiohttp_server import SimpleRequestHandler, setup_application
+from aiohttp import web
 from dotenv import load_dotenv
 
 load_dotenv()
 
 BOT_TOKEN = getenv("BOT_TOKEN")
 ADMIN_ID = int(getenv("ADMIN_ID", "0"))
+WEBHOOK_PATH = "/webhook"
+WEBHOOK_URL = getenv("WEBHOOK_URL", "")  # Например: https://qhse-bot.onrender.com/webhook
+PORT = int(getenv("PORT", 8080))
 
 bot = Bot(token=BOT_TOKEN, default=DefaultBotProperties(parse_mode=ParseMode.HTML))
 dp = Dispatcher()
 router = Router()
 
 # ==================== КАТЕГОРИИ И КУРСЫ ====================
-# Основные разделы из содержания прайса. 
-# Добавлены ключевые курсы. Полный прайс содержит сотни позиций — список можно расширять.
-
 CATEGORIES = {
     "mcs": {
         "name": "Обучение для лицензии МЧС",
@@ -281,6 +284,7 @@ async def start(message: Message):
         "• Электробезопасность\n"
         "• Транспортная безопасность\n"
         "• Первая помощь и ГО/ЧС\n"
+        "• Профессиональная переподготовка и повышение квалификации\n"
         "• и другим программам\n\n"
         "Выберите интересующий курс в каталоге, ознакомьтесь с условиями и запишитесь онлайн. "
         "Документы государственного образца, удобный формат обучения."
@@ -477,11 +481,32 @@ async def admin(message: Message):
     await message.answer(text)
 
 
-async def main():
+async def on_startup(bot: Bot):
+    if WEBHOOK_URL:
+        await bot.set_webhook(WEBHOOK_URL)
+        logging.info(f"Webhook set to {WEBHOOK_URL}")
+
+
+async def on_shutdown(bot: Bot):
+    await bot.delete_webhook()
+
+
+def main():
     logging.basicConfig(level=logging.INFO)
     dp.include_router(router)
-    await dp.start_polling(bot)
+    dp.startup.register(on_startup)
+    dp.shutdown.register(on_shutdown)
+
+    app = web.Application()
+    webhook_requests_handler = SimpleRequestHandler(
+        dispatcher=dp,
+        bot=bot,
+    )
+    webhook_requests_handler.register(app, path=WEBHOOK_PATH)
+    setup_application(app, dp, bot=bot)
+
+    web.run_app(app, host="0.0.0.0", port=PORT)
 
 
 if __name__ == "__main__":
-    asyncio.run(main())
+    main()
